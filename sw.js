@@ -1,10 +1,10 @@
-var CACHE = 'seizure-timer-v3';
+var CACHE = 'seizure-timer-v4';
 var ASSETS = [
   './',
   './index.html',
-  './style.css?v=3',
-  './script.js?v=3',
-  './manifest.json?v=3',
+  './style.css?v=4',
+  './script.js?v=4',
+  './manifest.json?v=4',
   './assets/images/icon.svg'
 ];
 

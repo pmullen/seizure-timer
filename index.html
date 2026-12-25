@@ -9,22 +9,30 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Seizure timer">
   <title>Seizure timer</title>
-  <link rel="manifest" href="manifest.json?v=3">
+  <link rel="manifest" href="manifest.json?v=4">
   <link rel="icon" href="assets/images/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/images/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <main>
     <section id="idle">
-      <button class="test-icon-btn" id="testBtn" type="button" aria-label="Test sound and voice" title="Test sound &amp; voice">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
-        </svg>
-      </button>
+      <div class="idle-actions">
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Plan settings" title="Plan settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="testBtn" type="button" aria-label="Test sound and voice" title="Test sound &amp; voice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+        </button>
+      </div>
       <button class="start" id="startBtn"><span class="start-label">Start<br>Timer</span></button>
     </section>
 
@@ -36,15 +44,9 @@
         <dt>Status</dt><dd id="sysLine"></dd>
       </dl>
       <div class="banner info" id="banner" hidden role="alert"></div>
-      <div class="track" aria-hidden="true">
+      <div class="track" id="track" hidden aria-hidden="true">
         <div class="fill" id="fill"></div>
-        <div class="tick" style="left:15%"><span class="up">45s</span></div>
-        <div class="tick" style="left:20%"><span>1m</span></div>
-        <div class="tick" style="left:40%"><span>2m</span></div>
-        <div class="tick" style="left:60%"><span>3m</span></div>
-        <div class="tick" style="left:80%"><span>4m</span></div>
-        <div class="tick" style="left:95%"><span class="up">4:45</span></div>
-        <div class="tick" style="left:100%"><span>5m</span></div>
+        <div id="trackTicks"></div>
       </div>
       <ul class="events" id="events"></ul>
       <div class="row">
@@ -65,6 +67,7 @@
     </section>
   </main>
 
+  <!-- Seizure ended confirmation overlay -->
   <div class="ended-overlay" id="endedOverlay" hidden role="status" aria-live="polite">
     <div class="ended-card">
       <div class="ended-icon" aria-hidden="true">
@@ -79,6 +82,372 @@
     </div>
   </div>
 
-  <script src="script.js?v=3"></script>
+  <!-- First-time onboarding overlay -->
+  <div class="modal-overlay" id="onboardingOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="obTitle">
+    <div class="modal-card">
+      <div class="ob-progress-wrap">
+        <div class="ob-step-label" id="obStepLabel">Step 1 of 4</div>
+        <div class="ob-progress" aria-hidden="true">
+          <span class="ob-dot" data-step="0"></span>
+          <span class="ob-dot" data-step="1"></span>
+          <span class="ob-dot" data-step="2"></span>
+          <span class="ob-dot" data-step="3"></span>
+        </div>
+      </div>
+
+      <!-- Step 0: Welcome -->
+      <div class="ob-step" data-ob-step="0">
+        <h2 class="modal-title" id="obTitle">Set up your seizure timer</h2>
+        <p class="modal-lead">A simple, hands-free timer for tracking seizures and optional rescue medication timings.</p>
+        <ul class="ob-points">
+          <li><strong>Start with one tap:</strong> tracks duration, logs GPS location, and keeps your screen awake.</li>
+          <li><strong>Customise to your plan:</strong> add up to 2 rescue medication times and an emergency call alert, or use it as a plain timer.</li>
+          <li><strong>Private &amp; offline:</strong> everything stays on your device, with no account required.</li>
+        </ul>
+        <div class="modal-stack">
+          <button class="btn primary" id="obStartSetupBtn" type="button">Set up my plan</button>
+          <button class="btn ghost" id="obSkipBtn" type="button">Skip and just use the timer</button>
+        </div>
+      </div>
+
+      <!-- Step 1: Rescue medication -->
+      <div class="ob-step" data-ob-step="1" hidden>
+        <h2 class="modal-title">Rescue medication</h2>
+        <p class="modal-lead">Add up to 2 dose times from your Seizure Management Plan, or leave off for a plain timer.</p>
+
+        <label class="toggle-row">
+          <span>Include rescue medication alerts</span>
+          <input type="checkbox" id="obMedEnabled">
+        </label>
+
+        <div class="field-group" id="obMedFields" hidden>
+          <div class="field">
+            <label for="obMedName">Add name of rescue medication <span class="opt">(optional)</span></label>
+            <input type="text" id="obMedName" placeholder="e.g. Midazolam, Diazepam" maxlength="40" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select dose 1 time</span>
+            <div class="chip-row time-chips" id="obDose1Chips" data-dose-prefix="ob" data-dose-num="1">
+              <button type="button" class="chip" data-sec="60">1 min</button>
+              <button type="button" class="chip" data-sec="180">3 mins</button>
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="obDose1Custom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="obDose1Min" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="obDose1Sec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select dose 2 time <span class="opt">(optional)</span></span>
+            <div class="chip-row time-chips" id="obDose2Chips" data-dose-prefix="ob" data-dose-num="2">
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="600">10 mins</button>
+              <button type="button" class="chip" data-sec="900">15 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="obDose2Custom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="obDose2Min" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="obDose2Sec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="obPrepLead">Select prep warning before each dose</label>
+            <select id="obPrepLead">
+              <option value="0">Off</option>
+              <option value="15" selected>15 seconds before</option>
+              <option value="30">30 seconds before</option>
+            </select>
+          </div>
+        </div>
+
+        <p class="form-error" id="obMedError" hidden role="alert"></p>
+
+        <div class="modal-nav">
+          <button class="btn" id="obBack1Btn" type="button">Back</button>
+          <button class="btn primary" id="obNext1Btn" type="button">Next</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Emergency call -->
+      <div class="ob-step" data-ob-step="2" hidden>
+        <h2 class="modal-title">Emergency call alert</h2>
+        <p class="modal-lead">Optionally set a time when the timer should alert you to call emergency services.</p>
+
+        <label class="toggle-row">
+          <span>Include emergency call alert</span>
+          <input type="checkbox" id="obEmEnabled">
+        </label>
+
+        <div class="field-group" id="obEmFields" hidden>
+          <div class="field">
+            <span class="field-label">Select emergency call time</span>
+            <div class="chip-row time-chips" id="obEmTimeChips" data-em-prefix="ob">
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="420">7 mins</button>
+              <button type="button" class="chip" data-sec="600">10 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="obEmCustom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="obEmMin" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="obEmSec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select emergency number</span>
+            <p class="field-hint">This won&rsquo;t actually call the number, it&rsquo;s just a reminder.</p>
+            <div class="chip-row num-chips" data-num-target="obEmNum">
+              <button type="button" class="chip" data-num="000">000</button>
+              <button type="button" class="chip" data-num="911">911</button>
+              <button type="button" class="chip" data-num="999">999</button>
+              <button type="button" class="chip" data-num="111">111</button>
+              <button type="button" class="chip" data-num="112">112</button>
+            </div>
+            <input type="hidden" id="obEmNum" value="000">
+          </div>
+        </div>
+
+        <p class="form-error" id="obEmError" hidden role="alert"></p>
+
+        <div class="modal-nav">
+          <button class="btn" id="obBack2Btn" type="button">Back</button>
+          <button class="btn primary" id="obNext2Btn" type="button">Next</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Review & Test -->
+      <div class="ob-step" data-ob-step="3" hidden>
+        <h2 class="modal-title">Review your plan</h2>
+        <p class="modal-lead">Check these timings against your doctor&rsquo;s Seizure Management Plan, and test sound before relying on it.</p>
+
+        <div class="field">
+          <label for="obPlanName">Add a plan label <span class="opt">(optional)</span></label>
+          <input type="text" id="obPlanName" placeholder="e.g. Sam's plan" maxlength="40" autocomplete="off">
+        </div>
+
+        <div class="preview-box">
+          <div class="preview-head">
+            <span>Your alert timeline</span>
+            <span class="preview-badge" id="obPreviewBadge"></span>
+          </div>
+          <ul class="preview-list" id="obPreviewList"></ul>
+        </div>
+
+        <div class="modal-stack">
+          <p class="test-hint">Check that your volume is up and silent mode is off so you can hear the voice and beep alerts.</p>
+          <button class="btn" id="obTestSoundBtn" type="button">Test sound &amp; voice</button>
+        </div>
+
+        <div class="modal-nav">
+          <button class="btn" id="obBack3Btn" type="button">Back</button>
+          <button class="btn primary" id="obFinishBtn" type="button">Save &amp; open timer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings overlay -->
+  <div class="modal-overlay" id="settingsOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-head">
+        <h2 class="modal-title" id="settingsTitle">Plan settings</h2>
+        <button class="icon-btn-sm" id="settingsCloseBtn" type="button" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <p class="disclaimer">Enter the timings from your doctor&rsquo;s Seizure Management Plan. Settings stay on this device.</p>
+
+      <div class="settings-section">
+        <div class="field">
+          <label for="stPlanName">Add a plan label <span class="opt">(optional)</span></label>
+          <input type="text" id="stPlanName" placeholder="e.g. Sam's plan" maxlength="40" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Rescue medication</h3>
+        <label class="toggle-row">
+          <span>Include rescue medication alerts</span>
+          <input type="checkbox" id="stMedEnabled">
+        </label>
+
+        <div class="field-group" id="stMedFields" hidden>
+          <div class="field">
+            <label for="stMedName">Add name of rescue medication <span class="opt">(optional)</span></label>
+            <input type="text" id="stMedName" placeholder="e.g. Midazolam, Diazepam" maxlength="40" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select dose 1 time</span>
+            <div class="chip-row time-chips" id="stDose1Chips" data-dose-prefix="st" data-dose-num="1">
+              <button type="button" class="chip" data-sec="60">1 min</button>
+              <button type="button" class="chip" data-sec="180">3 mins</button>
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="stDose1Custom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="stDose1Min" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="stDose1Sec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select dose 2 time <span class="opt">(optional)</span></span>
+            <div class="chip-row time-chips" id="stDose2Chips" data-dose-prefix="st" data-dose-num="2">
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="600">10 mins</button>
+              <button type="button" class="chip" data-sec="900">15 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="stDose2Custom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="stDose2Min" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="stDose2Sec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="stPrepLead">Select prep warning before each dose</label>
+            <select id="stPrepLead">
+              <option value="0">Off</option>
+              <option value="15">15 seconds before</option>
+              <option value="30">30 seconds before</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Emergency call</h3>
+        <label class="toggle-row">
+          <span>Include emergency call alert</span>
+          <input type="checkbox" id="stEmEnabled">
+        </label>
+
+        <div class="field-group" id="stEmFields" hidden>
+          <div class="field">
+            <span class="field-label">Select emergency call time</span>
+            <div class="chip-row time-chips" id="stEmTimeChips" data-em-prefix="st">
+              <button type="button" class="chip" data-sec="300">5 mins</button>
+              <button type="button" class="chip" data-sec="420">7 mins</button>
+              <button type="button" class="chip" data-sec="600">10 mins</button>
+              <button type="button" class="chip" data-sec="other">Other</button>
+            </div>
+            <div class="custom-time-box" id="stEmCustom" hidden>
+              <div class="time-inputs">
+                <label class="time-part"><input type="number" id="stEmMin" min="0" max="60" inputmode="numeric" placeholder="0"><span>min</span></label>
+                <label class="time-part"><input type="number" id="stEmSec" min="0" max="59" inputmode="numeric" placeholder="00"><span>sec</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Select emergency number</span>
+            <p class="field-hint">This won&rsquo;t actually call the number, it&rsquo;s just a reminder.</p>
+            <div class="chip-row num-chips" data-num-target="stEmNum">
+              <button type="button" class="chip" data-num="000">000</button>
+              <button type="button" class="chip" data-num="911">911</button>
+              <button type="button" class="chip" data-num="999">999</button>
+              <button type="button" class="chip" data-num="111">111</button>
+              <button type="button" class="chip" data-num="112">112</button>
+            </div>
+            <input type="hidden" id="stEmNum" value="000">
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Audio</h3>
+        <label class="toggle-row">
+          <span>Announce every minute</span>
+          <input type="checkbox" id="stEveryMin">
+        </label>
+      </div>
+
+      <div class="preview-box">
+        <div class="preview-head">
+          <span>Your alert timeline</span>
+          <span class="preview-badge" id="stPreviewBadge"></span>
+        </div>
+        <ul class="preview-list" id="stPreviewList"></ul>
+      </div>
+
+      <p class="form-error" id="stError" hidden role="alert"></p>
+
+      <div class="modal-nav">
+        <button class="btn" id="stCancelBtn" type="button">Cancel</button>
+        <button class="btn primary" id="stSaveBtn" type="button">Save plan</button>
+      </div>
+
+      <div class="settings-section share-section">
+        <h3 class="section-title">Share with carers or family</h3>
+        <p class="note-sm">Send a link so someone else can load this exact plan onto their phone. Your plan is stored in the link itself and never sent to a server.</p>
+        <div class="share-actions">
+          <button class="btn" id="sharePlanBtn" type="button">Share plan link</button>
+          <button class="btn" id="copyPlanLinkBtn" type="button">Copy link</button>
+        </div>
+        <div class="toast" id="shareToast" aria-live="polite"></div>
+
+        <details class="import-details">
+          <summary>Load a shared plan link</summary>
+          <div class="import-row">
+            <input type="text" id="manualImportInput" placeholder="Paste shared link or code" autocomplete="off">
+            <button class="btn" id="manualImportBtn" type="button">Load</button>
+          </div>
+          <p class="form-error" id="manualImportError" hidden role="alert"></p>
+        </details>
+      </div>
+
+      <div class="settings-footer-links">
+        <button class="link-btn" id="resetTimerOnlyBtn" type="button">Reset to timer only</button>
+        <button class="link-btn" id="replayOnboardingBtn" type="button">Replay intro</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared plan import confirmation overlay -->
+  <div class="modal-overlay" id="importOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="importTitle">
+    <div class="modal-card">
+      <h2 class="modal-title" id="importTitle">Load shared plan?</h2>
+      <p class="modal-lead" id="importLead">Review the timings below before saving this plan to your device.</p>
+
+      <div class="preview-box">
+        <div class="preview-head">
+          <span id="importPreviewHead">Your alert timeline</span>
+          <span class="preview-badge" id="importPreviewBadge"></span>
+        </div>
+        <ul class="preview-list" id="importPreviewList"></ul>
+      </div>
+
+      <div class="modal-stack">
+        <p class="test-hint">Check that your volume is up and silent mode is off so you can hear the voice and beep alerts.</p>
+        <button class="btn" id="importTestSoundBtn" type="button">Test sound &amp; voice</button>
+      </div>
+
+      <div class="modal-nav">
+        <button class="btn" id="importCancelBtn" type="button">Cancel</button>
+        <button class="btn primary" id="importApplyBtn" type="button">Save to this device</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js?v=4"></script>
 </body>
 </html>

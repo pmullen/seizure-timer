@@ -2,8 +2,27 @@
   var $ = function (id) {
     return document.getElementById(id);
   };
-  var KEY = 'seizure-log-v1';
-  var eps = load();
+
+  var LOG_KEY = 'seizure-log-v2';
+  var OLD_LOG_KEY = 'seizure-log-v1';
+  var PLAN_KEY = 'seizure-plan-v2';
+  var OB_KEY = 'seizure-onboarded-v2';
+
+  var V1_SNAPSHOT = {
+    planName: '',
+    medEnabled: true,
+    medName: 'Midazolam',
+    dose1Sec: 60,
+    dose2Sec: 300,
+    prepLeadSec: 15,
+    emergencyEnabled: true,
+    emergencyAtSec: 300,
+    emergencyNumber: '000',
+    announceEveryMinute: true
+  };
+
+  var plan = loadPlan();
+  var eps = loadLogs();
   var cur = null;
   var timer = null;
   var audio = null;
@@ -15,23 +34,124 @@
   var endedSwapTimer = null;
   var testing = false;
   var chain = Promise.resolve();
-  var FIXED = [45, 60, 120, 180, 240, 285, 300];
+  var pendingImportPlan = null;
+  var obStep = 0;
 
-  function load() {
+  /* ---------- plan model & storage ---------- */
+  function defaultPlan() {
+    return {
+      version: 2,
+      planName: '',
+      medEnabled: false,
+      medName: '',
+      dose1Sec: null,
+      dose2Sec: null,
+      prepLeadSec: 15,
+      emergencyEnabled: false,
+      emergencyAtSec: null,
+      emergencyNumber: '000',
+      announceEveryMinute: true
+    };
+  }
+
+  function clampSec(v) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = Math.floor(Number(v));
+    if (!isFinite(n) || n <= 0) return null;
+    return Math.min(3600, n);
+  }
+
+  function sanitizePlan(raw) {
+    var d = defaultPlan();
+    if (!raw || typeof raw !== 'object') return d;
+    d.planName = typeof raw.planName === 'string' ? raw.planName.trim().slice(0, 40) : '';
+    d.medEnabled = Boolean(raw.medEnabled);
+    d.medName = typeof raw.medName === 'string' ? raw.medName.trim().slice(0, 40) : '';
+    d.dose1Sec = clampSec(raw.dose1Sec);
+    d.dose2Sec = clampSec(raw.dose2Sec);
+    if (d.medEnabled && !d.dose1Sec && d.dose2Sec) {
+      d.dose1Sec = d.dose2Sec;
+      d.dose2Sec = null;
+    }
+    if (d.dose1Sec && d.dose2Sec && d.dose2Sec <= d.dose1Sec) {
+      d.dose2Sec = null;
+    }
+    if (!d.dose1Sec) d.medEnabled = false;
+
+    var lead = Number(raw.prepLeadSec);
+    d.prepLeadSec = lead === 0 || lead === 15 || lead === 30 ? lead : 15;
+
+    d.emergencyEnabled = Boolean(raw.emergencyEnabled);
+    d.emergencyAtSec = clampSec(raw.emergencyAtSec);
+    if (!d.emergencyAtSec) d.emergencyEnabled = false;
+
+    var num = typeof raw.emergencyNumber === 'string' ? raw.emergencyNumber.trim().slice(0, 12) : '000';
+    d.emergencyNumber = num || '000';
+    d.announceEveryMinute = raw.announceEveryMinute === undefined ? true : Boolean(raw.announceEveryMinute);
+    return d;
+  }
+
+  function loadPlan() {
     try {
-      var v = JSON.parse(localStorage.getItem(KEY));
-      return Array.isArray(v) ? v : [];
+      var raw = localStorage.getItem(PLAN_KEY);
+      if (!raw) return defaultPlan();
+      return sanitizePlan(JSON.parse(raw));
     } catch (e) {
-      return [];
+      return defaultPlan();
     }
   }
 
-  function save() {
+  function savePlan(next) {
+    plan = sanitizePlan(next);
     try {
-      localStorage.setItem(KEY, JSON.stringify(eps));
+      localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
     } catch (e) {}
   }
 
+  function isOnboarded() {
+    try {
+      return localStorage.getItem(OB_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function markOnboarded() {
+    try {
+      localStorage.setItem(OB_KEY, '1');
+    } catch (e) {}
+  }
+
+  function loadLogs() {
+    try {
+      var v2 = localStorage.getItem(LOG_KEY);
+      if (v2 !== null) {
+        var parsed = JSON.parse(v2);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+      var v1 = localStorage.getItem(OLD_LOG_KEY);
+      if (v1 !== null) {
+        var oldArr = JSON.parse(v1);
+        if (Array.isArray(oldArr)) {
+          var migrated = oldArr.map(function (ep) {
+            if (!ep.plan) ep.plan = Object.assign({}, V1_SNAPSHOT);
+            return ep;
+          });
+          localStorage.setItem(LOG_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  function saveLogs() {
+    try {
+      localStorage.setItem(LOG_KEY, JSON.stringify(eps));
+    } catch (e) {}
+  }
+
+  /* ---------- formatting helpers ---------- */
   function pad(n) {
     return n < 10 ? '0' + n : '' + n;
   }
@@ -39,6 +159,33 @@
   function fmt(sec) {
     sec = Math.max(0, Math.floor(sec));
     return Math.floor(sec / 60) + ':' + pad(sec % 60);
+  }
+
+  function fmtTick(sec) {
+    if (sec < 60) return sec + 's';
+    if (sec % 60 === 0) return sec / 60 + 'm';
+    return fmt(sec);
+  }
+
+  function spokenTime(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var m = Math.floor(sec / 60);
+    var r = sec % 60;
+    if (m === 0) return r + (r === 1 ? ' second' : ' seconds');
+    var mPart = m + (m === 1 ? ' minute' : ' minutes');
+    if (r === 0) return mPart;
+    return mPart + ' ' + r + (r === 1 ? ' second' : ' seconds');
+  }
+
+  function emergencySpeech(num) {
+    var clean = (num || '000').replace(/\s+/g, '');
+    if (clean === '000') return 'triple-zero';
+    if (clean === '999') return 'nine-nine-nine';
+    if (clean === '911') return 'nine-one-one';
+    if (clean === '111') return 'one-one-one';
+    if (clean === '112') return 'one-one-two';
+    if (/^\d{3,4}$/.test(clean)) return clean.split('').join(' ');
+    return clean;
   }
 
   function tm(ms) {
@@ -60,6 +207,317 @@
 
   function mapUrl(l) {
     return 'https://www.google.com/maps?q=' + l.lat + ',' + l.lon;
+  }
+
+  /* ---------- plan -> schedule & track ---------- */
+  function planDoses(p) {
+    if (!p || !p.medEnabled) return [];
+    var out = [];
+    if (p.dose1Sec > 0) out.push(p.dose1Sec);
+    if (p.dose2Sec > 0 && p.dose2Sec !== p.dose1Sec) out.push(p.dose2Sec);
+    out.sort(function (a, b) {
+      return a - b;
+    });
+    return out;
+  }
+
+  function hasConfiguredAlerts(p) {
+    return planDoses(p).length > 0 || Boolean(p && p.emergencyEnabled && p.emergencyAtSec > 0);
+  }
+
+  function trackScale(p) {
+    var max = 0;
+    planDoses(p).forEach(function (s) {
+      if (s > max) max = s;
+    });
+    if (p && p.emergencyEnabled && p.emergencyAtSec > max) {
+      max = p.emergencyAtSec;
+    }
+    return max;
+  }
+
+  function buildFixedMilestones(p) {
+    var doses = planDoses(p);
+    var medLabel = p && p.medName ? p.medName : 'rescue medication';
+    var emSec = p && p.emergencyEnabled && p.emergencyAtSec > 0 ? p.emergencyAtSec : null;
+    var emNum = p && p.emergencyNumber ? p.emergencyNumber : '000';
+    var emSpoken = emergencySpeech(emNum);
+    var bySec = {};
+
+    doses.forEach(function (sec, idx) {
+      var dosePhrase =
+        doses.length > 1
+          ? (idx === 0 ? 'first dose of ' : 'second dose of ') + medLabel
+          : medLabel;
+      bySec[sec] = {
+        s: sec,
+        doseIdx: idx + 1,
+        dosePhrase: dosePhrase,
+        hasDose: true,
+        hasEmergency: false
+      };
+    });
+
+    if (emSec) {
+      if (!bySec[emSec]) {
+        bySec[emSec] = { s: emSec, hasDose: false, hasEmergency: true };
+      } else {
+        bySec[emSec].hasEmergency = true;
+      }
+    }
+
+    var milestones = [];
+
+    Object.keys(bySec).forEach(function (k) {
+      var item = bySec[k];
+      var s = item.s;
+      var tLabel = spokenTime(s);
+      if (item.hasDose && item.hasEmergency) {
+        milestones.push({
+          s: s,
+          kind: 'dose+emergency',
+          shortText: 'Give ' + item.dosePhrase + ' & call ' + emNum,
+          text: tLabel + ', administer ' + item.dosePhrase + ' and call ' + emNum + ' immediately',
+          speech: tLabel + ', administer ' + item.dosePhrase + ' and call ' + emSpoken + ' immediately',
+          b: 3,
+          lv: 'red'
+        });
+      } else if (item.hasDose) {
+        milestones.push({
+          s: s,
+          kind: 'dose',
+          shortText: 'Give ' + item.dosePhrase,
+          text: tLabel + ', administer ' + item.dosePhrase,
+          b: item.doseIdx === 2 ? 2 : 1,
+          lv: 'amber'
+        });
+      } else if (item.hasEmergency) {
+        milestones.push({
+          s: s,
+          kind: 'emergency',
+          shortText: 'Call ' + emNum + ' immediately',
+          text: tLabel + ', call ' + emNum + ' immediately',
+          speech: tLabel + ', call ' + emSpoken + ' immediately',
+          b: 3,
+          lv: 'red'
+        });
+      }
+    });
+
+    var lead = p && p.prepLeadSec ? p.prepLeadSec : 0;
+    if (lead > 0) {
+      doses.forEach(function (sec, idx) {
+        var prepSec = sec - lead;
+        if (prepSec > 0 && !bySec[prepSec]) {
+          milestones.push({
+            s: prepSec,
+            kind: 'prep',
+            shortText: 'Prepare ' + medLabel,
+            text: spokenTime(prepSec) + ', start to prepare ' + medLabel,
+            b: 0,
+            lv: idx === 1 ? 'amber' : 'info'
+          });
+        }
+      });
+    }
+
+    milestones.sort(function (a, b) {
+      return a.s - b.s;
+    });
+    return milestones;
+  }
+
+  function milestoneAt(p, s) {
+    var fixed = buildFixedMilestones(p);
+    for (var i = 0; i < fixed.length; i++) {
+      if (fixed[i].s === s) return fixed[i];
+    }
+    var m = s / 60;
+    var pastEm = p && p.emergencyEnabled && p.emergencyAtSec > 0 && s > p.emergencyAtSec;
+    return {
+      s: s,
+      kind: 'minute',
+      text: m === 1 ? '1 minute' : m + ' minutes',
+      b: 0,
+      lv: pastEm ? 'red' : 'info'
+    };
+  }
+
+  function thresholdsFor(p, el) {
+    var fixed = buildFixedMilestones(p);
+    var map = {};
+    var list = [];
+    fixed.forEach(function (item) {
+      if (item.s <= el && !map[item.s]) {
+        map[item.s] = true;
+        list.push(item.s);
+      }
+    });
+    if (!p || p.announceEveryMinute) {
+      for (var m = 1; m * 60 <= el; m++) {
+        var sec = m * 60;
+        if (!map[sec]) {
+          map[sec] = true;
+          list.push(sec);
+        }
+      }
+    }
+    list.sort(function (a, b) {
+      return a - b;
+    });
+    return list;
+  }
+
+  function renderTrack(p) {
+    var track = $('track');
+    var ticksEl = $('trackTicks');
+    var scale = trackScale(p);
+    ticksEl.innerHTML = '';
+    if (!scale) {
+      track.hidden = true;
+      return;
+    }
+    track.hidden = false;
+    var fixed = buildFixedMilestones(p);
+    var seen = {};
+    var ticks = [];
+
+    fixed.forEach(function (item) {
+      if (item.s > 0 && item.s <= scale && !seen[item.s]) {
+        seen[item.s] = true;
+        ticks.push({ s: item.s, up: item.kind === 'prep' });
+      }
+    });
+
+    var stepMin = scale <= 360 ? 1 : scale <= 900 ? 2 : 5;
+    for (var m = stepMin; m * 60 <= scale; m += stepMin) {
+      var sec = m * 60;
+      if (!seen[sec]) {
+        seen[sec] = true;
+        ticks.push({ s: sec, up: false });
+      }
+    }
+
+    ticks.sort(function (a, b) {
+      return a.s - b.s;
+    });
+
+    ticks.forEach(function (t) {
+      var div = document.createElement('div');
+      div.className = 'tick';
+      div.style.left = ((t.s / scale) * 100).toFixed(3) + '%';
+      var sp = document.createElement('span');
+      if (t.up) sp.className = 'up';
+      sp.textContent = fmtTick(t.s);
+      div.appendChild(sp);
+      ticksEl.appendChild(div);
+    });
+  }
+
+  function renderPreview(listEl, p, badgeEl) {
+    listEl.innerHTML = '';
+    var fixed = buildFixedMilestones(p);
+    if (badgeEl) {
+      badgeEl.textContent = fixed.length
+        ? fixed.length + (fixed.length === 1 ? ' alert' : ' alerts')
+        : 'Timer only';
+    }
+    if (!fixed.length) {
+      var empty = document.createElement('li');
+      empty.className = 'pv-empty';
+      var strong = document.createElement('strong');
+      strong.textContent = 'Timer only';
+      var desc = document.createTextNode(
+        p.announceEveryMinute
+          ? 'Counts up and announces every minute. No medication or emergency alerts set.'
+          : 'Silent timer. No medication or emergency alerts set.'
+      );
+      empty.appendChild(strong);
+      empty.appendChild(desc);
+      listEl.appendChild(empty);
+      return;
+    }
+    fixed.forEach(function (item) {
+      var li = document.createElement('li');
+      var classes = [];
+      if (item.lv === 'amber') classes.push('pv-amber');
+      if (item.lv === 'red') classes.push('pv-red');
+      if (item.kind === 'prep') classes.push('pv-prep');
+      if (classes.length) li.className = classes.join(' ');
+
+      var timeEl = document.createElement('span');
+      timeEl.className = 'preview-time';
+      timeEl.textContent = fmt(item.s);
+
+      var textEl = document.createElement('span');
+      textEl.className = 'preview-text';
+      textEl.textContent = item.shortText || item.text;
+
+      li.appendChild(timeEl);
+      li.appendChild(textEl);
+      listEl.appendChild(li);
+    });
+    if (p.announceEveryMinute) {
+      var note = document.createElement('li');
+      note.className = 'pv-note';
+      note.textContent = 'Also announces each other minute out loud.';
+      listEl.appendChild(note);
+    }
+  }
+
+  /* ---------- share / import encoding ---------- */
+  function encodePlan(p) {
+    var compact = {
+      v: 2,
+      n: p.planName || '',
+      me: p.medEnabled ? 1 : 0,
+      mn: p.medName || '',
+      d1: p.dose1Sec || 0,
+      d2: p.dose2Sec || 0,
+      pl: p.prepLeadSec || 0,
+      ee: p.emergencyEnabled ? 1 : 0,
+      es: p.emergencyAtSec || 0,
+      en: p.emergencyNumber || '000',
+      am: p.announceEveryMinute ? 1 : 0
+    };
+    var json = JSON.stringify(compact);
+    var bytes = unescape(encodeURIComponent(json));
+    return btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function decodePlan(str) {
+    if (!str || typeof str !== 'string') return null;
+    var token = str.trim();
+    var hashIdx = token.indexOf('#plan=');
+    if (hashIdx !== -1) token = token.slice(hashIdx + 6);
+    var ampIdx = token.indexOf('&');
+    if (ampIdx !== -1) token = token.slice(0, ampIdx);
+    token = token.replace(/-/g, '+').replace(/_/g, '/');
+    while (token.length % 4) token += '=';
+    try {
+      var json = decodeURIComponent(escape(atob(token)));
+      var obj = JSON.parse(json);
+      if (!obj || typeof obj !== 'object') return null;
+      return sanitizePlan({
+        planName: obj.n,
+        medEnabled: Boolean(obj.me),
+        medName: obj.mn,
+        dose1Sec: obj.d1 || null,
+        dose2Sec: obj.d2 || null,
+        prepLeadSec: obj.pl,
+        emergencyEnabled: Boolean(obj.ee),
+        emergencyAtSec: obj.es || null,
+        emergencyNumber: obj.en,
+        announceEveryMinute: obj.am !== 0
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildShareUrl(p) {
+    var base = location.href.split('#')[0];
+    return base + '#plan=' + encodePlan(p);
   }
 
   /* ---------- sound ---------- */
@@ -175,33 +633,36 @@
     });
   }
 
-  /* ---------- milestones ---------- */
-  function plan(s) {
-    if (s === 45) return { text: '45 seconds, start to prepare rescue medication', b: 0, lv: 'info' };
-    if (s === 60) return { text: '1 minute, administer rescue medication', b: 1, lv: 'amber' };
-    if (s === 285) return { text: '4 minutes 45 seconds, start to prepare rescue medication', b: 0, lv: 'amber' };
-    if (s === 300) {
-      return {
-        text: '5 minutes, administer second dose of rescue medication and call 000 immediately',
-        speech: '5 minutes, administer second dose of rescue medication and call triple-zero immediately',
-        b: 3,
-        lv: 'red'
-      };
+  function runSoundTest(btnEl) {
+    if (testing) return;
+    testing = true;
+    if (btnEl) {
+      btnEl.classList.add('testing');
+      btnEl.setAttribute('aria-busy', 'true');
     }
-    var m = s / 60;
-    return { text: m + ' minutes', b: 0, lv: m > 5 ? 'red' : 'info' };
+    unlock();
+    beep(1)
+      .then(function () {
+        return say('Sound test. Beep and voice are working.');
+      })
+      .then(function () {
+        testing = false;
+        if (btnEl) {
+          btnEl.classList.remove('testing');
+          btnEl.removeAttribute('aria-busy');
+        }
+      });
   }
 
-  function thresholds(el) {
-    var list = FIXED.slice();
-    for (var m = 6; m * 60 <= el; m++) list.push(m * 60);
-    return list;
+  /* ---------- timer loop ---------- */
+  function activePlanFor(ep) {
+    return ep && ep.plan ? ep.plan : plan;
   }
 
   function fire(s) {
-    var p = plan(s);
+    var p = milestoneAt(activePlanFor(cur), s);
     cur.events.push({ s: s, t: cur.start + s * 1000, text: p.text, lv: p.lv });
-    save();
+    saveLogs();
     chain = chain.then(function () {
       return announce(p);
     });
@@ -210,12 +671,18 @@
 
   function tick() {
     if (!cur) return;
+    var p = activePlanFor(cur);
     var el = (Date.now() - cur.start) / 1000;
     var sec = Math.max(0, Math.floor(el));
     $('clockMin').textContent = Math.floor(sec / 60);
     $('clockSec').textContent = pad(sec % 60);
-    $('fill').style.width = Math.min(100, (el / 300) * 100) + '%';
-    thresholds(el).forEach(function (s) {
+
+    var scale = trackScale(p);
+    if (scale > 0) {
+      $('fill').style.width = Math.min(100, (el / scale) * 100) + '%';
+    }
+
+    thresholdsFor(p, el).forEach(function (s) {
       if (el >= s && !cur.events.some(function (e) { return e.s === s; })) {
         fire(s);
       }
@@ -246,7 +713,7 @@
   function locate(ep) {
     if (!navigator.geolocation) {
       ep.locState = 'unavailable';
-      save();
+      saveLogs();
       renderLoc();
       return;
     }
@@ -259,13 +726,13 @@
           t: Date.now()
         };
         ep.locState = 'ok';
-        save();
+        saveLogs();
         renderLoc();
         renderList();
       },
       function (err) {
         ep.locState = err && err.code === 1 ? 'denied' : 'unavailable';
-        save();
+        saveLogs();
         renderLoc();
         renderList();
       },
@@ -300,6 +767,7 @@
 
   /* ---------- start / stop ---------- */
   function start() {
+    closeAllModals();
     unlock();
     if ('speechSynthesis' in window) {
       try {
@@ -314,10 +782,11 @@
       end: null,
       loc: null,
       locState: 'pending',
+      plan: Object.assign({}, plan),
       events: [{ s: 0, t: now, text: 'Started', lv: 'info' }]
     };
     eps.unshift(cur);
-    save();
+    saveLogs();
     chain = Promise.resolve();
     wake();
     locate(cur);
@@ -331,7 +800,7 @@
     var len = fmt((now - cur.start) / 1000);
     cur.end = now;
     cur.events.push({ s: (now - cur.start) / 1000, t: now, text: 'Ended', lv: 'info' });
-    save();
+    saveLogs();
     clearInterval(timer);
     timer = null;
     try {
@@ -392,6 +861,7 @@
     $('idle').hidden = true;
     $('running').hidden = false;
     $('startedAt').textContent = tm(cur.start) + ', ' + dt(cur.start);
+    renderTrack(activePlanFor(cur));
     renderLoc();
     renderEvents();
     sys();
@@ -405,7 +875,7 @@
     renderList();
   }
 
-  /* ---------- rendering ---------- */
+  /* ---------- rendering events & history ---------- */
   function renderEvents() {
     if (!cur) return;
     var ul = $('events');
@@ -453,15 +923,30 @@
     return Math.max(el, maxEv);
   }
 
-  function doses(ep) {
-    var s = elapsedSec(ep);
-    if (s >= 300) return 2;
-    if (s >= 60) return 1;
-    return 0;
+  function epDoseInfo(ep) {
+    var p = ep.plan;
+    var doses = planDoses(p);
+    if (!doses.length) return null;
+    var el = elapsedSec(ep);
+    var count = 0;
+    doses.forEach(function (s) {
+      if (el >= s) count++;
+    });
+    return {
+      label: p.medName || 'Rescue med',
+      count: count,
+      max: doses.length
+    };
   }
 
-  function ambulanceCalled(ep) {
-    return elapsedSec(ep) >= 300 ? 'Yes' : 'No';
+  function epEmergencyInfo(ep) {
+    var p = ep.plan;
+    if (!p || !p.emergencyEnabled || !p.emergencyAtSec) return null;
+    var reached = elapsedSec(ep) >= p.emergencyAtSec;
+    return {
+      label: 'Emergency (' + (p.emergencyNumber || '000') + ')',
+      reached: reached
+    };
   }
 
   function renderList() {
@@ -523,7 +1008,7 @@
             clearTimeout(armTimer);
             armTimer = null;
             eps.splice(idx, 1);
-            save();
+            saveLogs();
             renderList();
             toast('Entry removed.');
             return;
@@ -542,6 +1027,9 @@
 
       var dl = document.createElement('dl');
       dl.className = 'ep-grid';
+      if (ep.plan && ep.plan.planName) {
+        addRow(dl, 'Plan', ep.plan.planName);
+      }
       addRow(dl, 'Started', tm(ep.start));
       addRow(dl, 'Ended', endedText(ep));
       addRow(dl, 'Length', dur(ep));
@@ -557,15 +1045,21 @@
         addRow(dl, 'Location', locText(ep));
       }
 
-      var doseCount = doses(ep);
-      addRow(
-        dl,
-        'Midazolam',
-        doseCount === 2 ? badge('2', 'red') : doseCount === 1 ? badge('1', 'amber') : '0'
-      );
+      var doseInfo = epDoseInfo(ep);
+      if (doseInfo) {
+        var doseContent =
+          doseInfo.count >= 2
+            ? badge(String(doseInfo.count), 'red')
+            : doseInfo.count === 1
+              ? badge('1', 'amber')
+              : '0';
+        addRow(dl, doseInfo.label, doseContent);
+      }
 
-      var amb = ambulanceCalled(ep);
-      addRow(dl, 'Ambulance', amb === 'Yes' ? badge('Yes', 'red') : 'No');
+      var emInfo = epEmergencyInfo(ep);
+      if (emInfo) {
+        addRow(dl, emInfo.label, emInfo.reached ? badge('Yes', 'red') : 'No');
+      }
 
       d.appendChild(dl);
       box.appendChild(d);
@@ -575,46 +1069,339 @@
   function summary() {
     return eps
       .map(function (ep) {
-        return [
-          dt(ep.start),
-          'Started: ' + tm(ep.start),
-          'Ended: ' + endedText(ep),
-          'Length: ' + dur(ep),
-          'Location: ' + (ep.loc ? locText(ep) + ' ' + mapUrl(ep.loc) : locText(ep)),
-          'Midazolam: ' + doses(ep),
-          'Ambulance: ' + ambulanceCalled(ep)
-        ].join('\n');
+        var lines = [dt(ep.start)];
+        if (ep.plan && ep.plan.planName) lines.push('Plan: ' + ep.plan.planName);
+        lines.push('Started: ' + tm(ep.start));
+        lines.push('Ended: ' + endedText(ep));
+        lines.push('Length: ' + dur(ep));
+        lines.push('Location: ' + (ep.loc ? locText(ep) + ' ' + mapUrl(ep.loc) : locText(ep)));
+        var doseInfo = epDoseInfo(ep);
+        if (doseInfo) lines.push(doseInfo.label + ': ' + doseInfo.count);
+        var emInfo = epEmergencyInfo(ep);
+        if (emInfo) lines.push(emInfo.label + ': ' + (emInfo.reached ? 'Yes' : 'No'));
+        return lines.join('\n');
       })
       .join('\n\n');
   }
 
-  function toast(t) {
-    $('toast').textContent = t;
+  function toast(t, targetId) {
+    var el = $(targetId || 'toast');
+    if (!el) return;
+    el.textContent = t;
     setTimeout(function () {
-      if ($('toast').textContent === t) $('toast').textContent = '';
+      if (el.textContent === t) el.textContent = '';
     }, 4000);
+  }
+
+  function copyText(txt, onOk, onFail) {
+    function fallback() {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        onOk();
+      } catch (e) {
+        onFail();
+      }
+    }
+    try {
+      navigator.clipboard.writeText(txt).then(onOk, fallback);
+    } catch (e) {
+      fallback();
+    }
+  }
+
+  /* ---------- form helpers (shared by onboarding & settings) ---------- */
+  function readTimePair(minId, secId) {
+    var mRaw = $(minId).value.trim();
+    var sRaw = $(secId).value.trim();
+    if (mRaw === '' && sRaw === '') return { empty: true, sec: null };
+    var m = mRaw === '' ? 0 : Number(mRaw);
+    var s = sRaw === '' ? 0 : Number(sRaw);
+    if (!isFinite(m) || !isFinite(s) || m < 0 || s < 0 || s > 59 || m > 60) {
+      return { empty: false, invalid: true, sec: null };
+    }
+    var total = Math.floor(m) * 60 + Math.floor(s);
+    if (total <= 0) return { empty: false, invalid: true, sec: null };
+    return { empty: false, invalid: false, sec: total };
+  }
+
+  function writeTimePair(minId, secId, sec) {
+    if (!sec || sec <= 0) {
+      $(minId).value = '';
+      $(secId).value = '';
+      return;
+    }
+    $(minId).value = String(Math.floor(sec / 60));
+    $(secId).value = pad(sec % 60);
+  }
+
+  var DOSE_PRESETS = {
+    '1': [60, 180, 300],
+    '2': [300, 600, 900]
+  };
+  var EM_PRESETS = [300, 420, 600];
+
+  function syncEmTimeChips(prefix, mode) {
+    var row = $(prefix + 'EmTimeChips');
+    var customBox = $(prefix + 'EmCustom');
+    if (!row || !customBox) return;
+
+    var activeKey = null;
+    if (mode === 'other') {
+      activeKey = 'other';
+      customBox.hidden = false;
+    } else {
+      var parsed = readTimePair(prefix + 'EmMin', prefix + 'EmSec');
+      if (parsed.empty) {
+        activeKey = null;
+        customBox.hidden = true;
+      } else if (!parsed.invalid && EM_PRESETS.indexOf(parsed.sec) !== -1) {
+        activeKey = String(parsed.sec);
+        customBox.hidden = true;
+      } else {
+        activeKey = 'other';
+        customBox.hidden = false;
+      }
+    }
+
+    row.querySelectorAll('.chip').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-sec') === activeKey);
+    });
+  }
+
+  function syncDoseChips(prefix, doseNum, mode) {
+    var key = String(doseNum);
+    var row = $(prefix + 'Dose' + key + 'Chips');
+    var customBox = $(prefix + 'Dose' + key + 'Custom');
+    if (!row || !customBox) return;
+
+    var presets = DOSE_PRESETS[key] || [];
+    var activeKey = null;
+    if (mode === 'other') {
+      activeKey = 'other';
+      customBox.hidden = false;
+    } else {
+      var parsed = readTimePair(prefix + 'Dose' + key + 'Min', prefix + 'Dose' + key + 'Sec');
+      if (parsed.empty) {
+        activeKey = null;
+        customBox.hidden = true;
+      } else if (!parsed.invalid && presets.indexOf(parsed.sec) !== -1) {
+        activeKey = String(parsed.sec);
+        customBox.hidden = true;
+      } else {
+        activeKey = 'other';
+        customBox.hidden = false;
+      }
+    }
+
+    row.querySelectorAll('.chip').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-sec') === activeKey);
+    });
+  }
+
+  function syncChips(inputId) {
+    var val = $(inputId).value.trim();
+    var row = document.querySelector('.chip-row[data-num-target="' + inputId + '"]');
+    if (!row) return;
+    row.querySelectorAll('.chip').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-num') === val);
+    });
+  }
+
+  function readForm(prefix) {
+    var medEnabled = $(prefix + 'MedEnabled').checked;
+    var medName = $(prefix + 'MedName').value.trim();
+    var d1 = readTimePair(prefix + 'Dose1Min', prefix + 'Dose1Sec');
+    var d2 = readTimePair(prefix + 'Dose2Min', prefix + 'Dose2Sec');
+    var prepLead = Number($(prefix + 'PrepLead').value) || 0;
+
+    var emEnabled = $(prefix + 'EmEnabled').checked;
+    var emTime = readTimePair(prefix + 'EmMin', prefix + 'EmSec');
+    var emNum = $(prefix + 'EmNum').value.trim();
+
+    var planName = $(prefix + 'PlanName').value.trim();
+    var everyMinEl = $(prefix + 'EveryMin');
+    var announceEveryMinute = everyMinEl ? everyMinEl.checked : plan.announceEveryMinute;
+
+    var medError = '';
+    if (medEnabled) {
+      if (d1.empty || d1.invalid) {
+        medError = 'Enter a valid Dose 1 time (for example, 1 min 00 sec).';
+      } else if (!d2.empty && d2.invalid) {
+        medError = 'Enter a valid Dose 2 time, or leave Dose 2 blank.';
+      } else if (!d2.empty && d2.sec <= d1.sec) {
+        medError = 'Dose 2 must be later than Dose 1.';
+      }
+    }
+
+    var emError = '';
+    if (emEnabled) {
+      if (emTime.empty || emTime.invalid) {
+        emError = 'Enter a valid time for the emergency call alert.';
+      } else if (!emNum) {
+        emError = 'Enter an emergency number (for example, 000 or 911).';
+      }
+    }
+
+    var draft = sanitizePlan({
+      planName: planName,
+      medEnabled: medEnabled && !d1.empty && !d1.invalid,
+      medName: medName,
+      dose1Sec: d1.sec,
+      dose2Sec: !d2.empty && !d2.invalid && d1.sec && d2.sec > d1.sec ? d2.sec : null,
+      prepLeadSec: prepLead,
+      emergencyEnabled: emEnabled && !emTime.empty && !emTime.invalid,
+      emergencyAtSec: emTime.sec,
+      emergencyNumber: emNum || '000',
+      announceEveryMinute: announceEveryMinute
+    });
+
+    return {
+      plan: draft,
+      medError: medError,
+      emError: emError,
+      error: medError || emError
+    };
+  }
+
+  function populateForm(prefix, p) {
+    $(prefix + 'PlanName').value = p.planName || '';
+    $(prefix + 'MedEnabled').checked = Boolean(p.medEnabled);
+    $(prefix + 'MedFields').hidden = !p.medEnabled;
+    $(prefix + 'MedName').value = p.medName || '';
+    writeTimePair(prefix + 'Dose1Min', prefix + 'Dose1Sec', p.dose1Sec);
+    syncDoseChips(prefix, 1);
+    writeTimePair(prefix + 'Dose2Min', prefix + 'Dose2Sec', p.dose2Sec);
+    syncDoseChips(prefix, 2);
+    $(prefix + 'PrepLead').value = String(p.prepLeadSec === 0 ? 0 : p.prepLeadSec || 15);
+
+    $(prefix + 'EmEnabled').checked = Boolean(p.emergencyEnabled);
+    $(prefix + 'EmFields').hidden = !p.emergencyEnabled;
+    writeTimePair(prefix + 'EmMin', prefix + 'EmSec', p.emergencyAtSec);
+    syncEmTimeChips(prefix);
+    $(prefix + 'EmNum').value = p.emergencyNumber || '000';
+    syncChips(prefix + 'EmNum');
+
+    var everyMinEl = $(prefix + 'EveryMin');
+    if (everyMinEl) everyMinEl.checked = p.announceEveryMinute !== false;
+  }
+
+  /* ---------- modal management ---------- */
+  function syncModalBodyClass() {
+    var anyOpen =
+      !$('onboardingOverlay').hidden ||
+      !$('settingsOverlay').hidden ||
+      !$('importOverlay').hidden;
+    document.body.classList.toggle('modal-open', anyOpen);
+  }
+
+  function closeAllModals() {
+    $('onboardingOverlay').hidden = true;
+    $('settingsOverlay').hidden = true;
+    $('importOverlay').hidden = true;
+    pendingImportPlan = null;
+    syncModalBodyClass();
+  }
+
+  /* ---------- onboarding ---------- */
+  function showOnboardingStep(step) {
+    obStep = step;
+    var overlay = $('onboardingOverlay');
+    overlay.querySelectorAll('.ob-step').forEach(function (el) {
+      el.hidden = Number(el.getAttribute('data-ob-step')) !== step;
+    });
+    overlay.querySelectorAll('.ob-dot').forEach(function (dot) {
+      var idx = Number(dot.getAttribute('data-step'));
+      dot.classList.toggle('active', idx === step);
+      dot.classList.toggle('done', idx < step);
+    });
+    var stepLabel = $('obStepLabel');
+    if (stepLabel) stepLabel.textContent = 'Step ' + (step + 1) + ' of 4';
+    if (step === 3) {
+      var res = readForm('ob');
+      renderPreview($('obPreviewList'), res.plan, $('obPreviewBadge'));
+    }
+    overlay.scrollTop = 0;
+  }
+
+  function openOnboarding(fromExisting) {
+    if (cur) return;
+    closeAllModals();
+    populateForm('ob', fromExisting ? plan : defaultPlan());
+    $('obMedError').hidden = true;
+    $('obEmError').hidden = true;
+    $('onboardingOverlay').hidden = false;
+    showOnboardingStep(0);
+    syncModalBodyClass();
+  }
+
+  /* ---------- settings ---------- */
+  function updateSettingsPreview() {
+    var res = readForm('st');
+    renderPreview($('stPreviewList'), res.plan, $('stPreviewBadge'));
+  }
+
+  function openSettings() {
+    if (cur) return;
+    closeAllModals();
+    populateForm('st', plan);
+    $('stError').hidden = true;
+    $('manualImportError').hidden = true;
+    $('manualImportInput').value = '';
+    $('shareToast').textContent = '';
+    updateSettingsPreview();
+    $('settingsOverlay').hidden = false;
+    $('settingsOverlay').scrollTop = 0;
+    syncModalBodyClass();
+  }
+
+  function closeSettings() {
+    $('settingsOverlay').hidden = true;
+    syncModalBodyClass();
+  }
+
+  /* ---------- shared plan import ---------- */
+  function openImportConfirm(p) {
+    if (cur || !p) return;
+    closeAllModals();
+    pendingImportPlan = p;
+    $('importTitle').textContent = p.planName ? 'Load "' + p.planName + '"?' : 'Load shared plan?';
+    $('importLead').textContent =
+      'Review these timings against your Seizure Management Plan before saving to this device.';
+    $('importPreviewHead').textContent = p.planName ? p.planName : 'Alert timeline';
+    renderPreview($('importPreviewList'), p, $('importPreviewBadge'));
+    $('importOverlay').hidden = false;
+    $('importOverlay').scrollTop = 0;
+    syncModalBodyClass();
+  }
+
+  function checkIncomingHash() {
+    if (cur) return false;
+    var h = location.hash || '';
+    if (h.indexOf('#plan=') !== 0) return false;
+    var parsed = decodePlan(h);
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) {}
+    if (parsed) {
+      openImportConfirm(parsed);
+      return true;
+    }
+    toast('That shared plan link could not be read.');
+    return false;
   }
 
   /* ---------- wiring ---------- */
   $('endedCloseBtn').addEventListener('click', hideEndedScreen);
   $('startBtn').addEventListener('click', start);
+  $('settingsBtn').addEventListener('click', openSettings);
 
   $('testBtn').addEventListener('click', function () {
-    if (testing) return;
-    testing = true;
-    var b = $('testBtn');
-    b.classList.add('testing');
-    b.setAttribute('aria-busy', 'true');
-    unlock();
-    beep(1)
-      .then(function () {
-        return say('Sound test. Beep and voice are working.');
-      })
-      .then(function () {
-        testing = false;
-        b.classList.remove('testing');
-        b.removeAttribute('aria-busy');
-      });
+    runSoundTest($('testBtn'));
   });
 
   $('stopBtn').addEventListener('click', function () {
@@ -639,30 +1426,15 @@
       toast('Nothing to copy yet.');
       return;
     }
-    var txt = summary();
-    function fallback() {
-      try {
-        var ta = document.createElement('textarea');
-        ta.value = txt;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
+    copyText(
+      summary(),
+      function () {
         toast('Copied.');
-      } catch (e) {
+      },
+      function () {
         toast('Could not copy.');
       }
-    }
-    try {
-      navigator.clipboard.writeText(txt).then(
-        function () {
-          toast('Copied.');
-        },
-        fallback
-      );
-    } catch (e) {
-      fallback();
-    }
+    );
   });
 
   $('clearBtn').addEventListener('click', function () {
@@ -677,7 +1449,7 @@
       clearArm = null;
       b.textContent = 'Clear history';
       eps = [];
-      save();
+      saveLogs();
       renderList();
       toast('History cleared.');
       return;
@@ -688,6 +1460,288 @@
       b.textContent = 'Clear history';
     }, 4000);
   });
+
+  /* chip quick-picks for Dose 1 & Dose 2 times */
+  document.querySelectorAll('.time-chips[data-dose-prefix]').forEach(function (row) {
+    var prefix = row.getAttribute('data-dose-prefix');
+    var doseNum = row.getAttribute('data-dose-num');
+    row.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.chip');
+      if (!btn) return;
+      var val = btn.getAttribute('data-sec');
+      var minId = prefix + 'Dose' + doseNum + 'Min';
+      var secId = prefix + 'Dose' + doseNum + 'Sec';
+      if (val === 'other') {
+        if (doseNum === '2' && btn.classList.contains('active')) {
+          writeTimePair(minId, secId, null);
+          syncDoseChips(prefix, doseNum);
+        } else {
+          syncDoseChips(prefix, doseNum, 'other');
+          $(minId).focus();
+        }
+      } else if (doseNum === '2' && btn.classList.contains('active')) {
+        writeTimePair(minId, secId, null);
+        syncDoseChips(prefix, doseNum);
+      } else {
+        writeTimePair(minId, secId, Number(val));
+        syncDoseChips(prefix, doseNum);
+      }
+      if (prefix === 'ob') $('obMedError').hidden = true;
+      if (prefix === 'st') {
+        $('stError').hidden = true;
+        updateSettingsPreview();
+      }
+    });
+  });
+
+  /* chip quick-picks for Emergency call time */
+  document.querySelectorAll('.time-chips[data-em-prefix]').forEach(function (row) {
+    var prefix = row.getAttribute('data-em-prefix');
+    row.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.chip');
+      if (!btn) return;
+      var val = btn.getAttribute('data-sec');
+      if (val === 'other') {
+        syncEmTimeChips(prefix, 'other');
+        $(prefix + 'EmMin').focus();
+      } else {
+        writeTimePair(prefix + 'EmMin', prefix + 'EmSec', Number(val));
+        syncEmTimeChips(prefix);
+      }
+      if (prefix === 'ob') $('obEmError').hidden = true;
+      if (prefix === 'st') {
+        $('stError').hidden = true;
+        updateSettingsPreview();
+      }
+    });
+  });
+
+  /* chip quick-picks for emergency numbers */
+  document.querySelectorAll('.chip-row[data-num-target]').forEach(function (row) {
+    var targetId = row.getAttribute('data-num-target');
+    row.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.chip');
+      if (!btn) return;
+      $(targetId).value = btn.getAttribute('data-num');
+      syncChips(targetId);
+      if (targetId === 'stEmNum') updateSettingsPreview();
+    });
+  });
+
+  /* onboarding wiring */
+  $('obStartSetupBtn').addEventListener('click', function () {
+    showOnboardingStep(1);
+  });
+
+  $('obSkipBtn').addEventListener('click', function () {
+    markOnboarded();
+    closeAllModals();
+  });
+
+  $('obMedEnabled').addEventListener('change', function () {
+    $('obMedFields').hidden = !$('obMedEnabled').checked;
+    $('obMedError').hidden = true;
+  });
+
+  $('obEmEnabled').addEventListener('change', function () {
+    $('obEmFields').hidden = !$('obEmEnabled').checked;
+    $('obEmError').hidden = true;
+  });
+
+  $('obEmNum').addEventListener('input', function () {
+    syncChips('obEmNum');
+  });
+
+  $('obBack1Btn').addEventListener('click', function () {
+    showOnboardingStep(0);
+  });
+
+  $('obNext1Btn').addEventListener('click', function () {
+    var res = readForm('ob');
+    if (res.medError) {
+      $('obMedError').textContent = res.medError;
+      $('obMedError').hidden = false;
+      return;
+    }
+    $('obMedError').hidden = true;
+    showOnboardingStep(2);
+  });
+
+  $('obBack2Btn').addEventListener('click', function () {
+    showOnboardingStep(1);
+  });
+
+  $('obNext2Btn').addEventListener('click', function () {
+    var res = readForm('ob');
+    if (res.emError) {
+      $('obEmError').textContent = res.emError;
+      $('obEmError').hidden = false;
+      return;
+    }
+    $('obEmError').hidden = true;
+    showOnboardingStep(3);
+  });
+
+  $('obBack3Btn').addEventListener('click', function () {
+    showOnboardingStep(2);
+  });
+
+  $('obTestSoundBtn').addEventListener('click', function () {
+    runSoundTest($('obTestSoundBtn'));
+  });
+
+  $('obFinishBtn').addEventListener('click', function () {
+    var res = readForm('ob');
+    savePlan(res.plan);
+    markOnboarded();
+    closeAllModals();
+    toast(hasConfiguredAlerts(plan) ? 'Plan saved.' : 'Timer ready.');
+  });
+
+  /* settings wiring */
+  $('settingsCloseBtn').addEventListener('click', closeSettings);
+  $('stCancelBtn').addEventListener('click', closeSettings);
+
+  $('stMedEnabled').addEventListener('change', function () {
+    $('stMedFields').hidden = !$('stMedEnabled').checked;
+    $('stError').hidden = true;
+    updateSettingsPreview();
+  });
+
+  $('stEmEnabled').addEventListener('change', function () {
+    $('stEmFields').hidden = !$('stEmEnabled').checked;
+    $('stError').hidden = true;
+    updateSettingsPreview();
+  });
+
+  [
+    'stPlanName',
+    'stMedName',
+    'stDose1Min',
+    'stDose1Sec',
+    'stDose2Min',
+    'stDose2Sec',
+    'stPrepLead',
+    'stEmMin',
+    'stEmSec',
+    'stEmNum',
+    'stEveryMin'
+  ].forEach(function (id) {
+    var el = $(id);
+    el.addEventListener('input', function () {
+      if (id === 'stEmNum') syncChips('stEmNum');
+      $('stError').hidden = true;
+      updateSettingsPreview();
+    });
+    el.addEventListener('change', updateSettingsPreview);
+  });
+
+  $('stSaveBtn').addEventListener('click', function () {
+    var res = readForm('st');
+    if (res.error) {
+      $('stError').textContent = res.error;
+      $('stError').hidden = false;
+      return;
+    }
+    savePlan(res.plan);
+    markOnboarded();
+    closeSettings();
+    toast('Plan saved.');
+  });
+
+  $('sharePlanBtn').addEventListener('click', function () {
+    var res = readForm('st');
+    if (res.error) {
+      $('stError').textContent = res.error;
+      $('stError').hidden = false;
+      return;
+    }
+    var url = buildShareUrl(res.plan);
+    var title = res.plan.planName ? res.plan.planName + ' - Seizure timer' : 'Seizure timer plan';
+    if (navigator.share) {
+      navigator
+        .share({ title: title, text: 'Open this link to load my Seizure timer plan.', url: url })
+        .catch(function () {});
+    } else {
+      copyText(
+        url,
+        function () {
+          toast('Share link copied.', 'shareToast');
+        },
+        function () {
+          toast('Could not copy link.', 'shareToast');
+        }
+      );
+    }
+  });
+
+  $('copyPlanLinkBtn').addEventListener('click', function () {
+    var res = readForm('st');
+    if (res.error) {
+      $('stError').textContent = res.error;
+      $('stError').hidden = false;
+      return;
+    }
+    copyText(
+      buildShareUrl(res.plan),
+      function () {
+        toast('Share link copied.', 'shareToast');
+      },
+      function () {
+        toast('Could not copy link.', 'shareToast');
+      }
+    );
+  });
+
+  $('manualImportBtn').addEventListener('click', function () {
+    var val = $('manualImportInput').value.trim();
+    var parsed = decodePlan(val);
+    if (!parsed) {
+      $('manualImportError').textContent = 'Could not read that link. Paste the full shared plan link.';
+      $('manualImportError').hidden = false;
+      return;
+    }
+    $('manualImportError').hidden = true;
+    openImportConfirm(parsed);
+  });
+
+  $('resetTimerOnlyBtn').addEventListener('click', function () {
+    populateForm('st', defaultPlan());
+    $('stError').hidden = true;
+    updateSettingsPreview();
+    toast('Cleared to timer only. Tap Save plan to apply.', 'shareToast');
+  });
+
+  $('replayOnboardingBtn').addEventListener('click', function () {
+    openOnboarding(true);
+  });
+
+  /* import confirmation wiring */
+  $('importTestSoundBtn').addEventListener('click', function () {
+    runSoundTest($('importTestSoundBtn'));
+  });
+
+  $('importCancelBtn').addEventListener('click', function () {
+    closeAllModals();
+  });
+
+  $('importApplyBtn').addEventListener('click', function () {
+    if (!pendingImportPlan) return;
+    savePlan(pendingImportPlan);
+    markOnboarded();
+    closeAllModals();
+    toast('Shared plan saved to this device.');
+  });
+
+  /* global listeners */
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!$('settingsOverlay').hidden) closeSettings();
+      else if (!$('importOverlay').hidden) closeAllModals();
+    }
+  });
+
+  window.addEventListener('hashchange', checkIncomingHash);
 
   document.addEventListener('pointerdown', function () {
     if (!audio || audio.state === 'suspended') {
@@ -703,11 +1757,16 @@
     }
   });
 
-  /* resume an unfinished timer after a reload */
+  /* ---------- init ---------- */
   if (eps[0] && !eps[0].end && Date.now() - eps[0].start < 3 * 3600 * 1000) {
     cur = eps[0];
     timer = setInterval(tick, 250);
     showRunning();
+  } else {
+    var handledHash = checkIncomingHash();
+    if (!handledHash && !isOnboarded()) {
+      openOnboarding(false);
+    }
   }
   renderList();
 

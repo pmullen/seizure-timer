@@ -1,11 +1,15 @@
-var CACHE = 'seizure-timer-v4';
+var CACHE = 'seizure-timer-v5';
 var ASSETS = [
   './',
   './index.html',
-  './style.css?v=4',
-  './script.js?v=4',
-  './manifest.json?v=4',
-  './assets/images/icon.svg'
+  './style.css?v=5',
+  './script.js?v=5',
+  './manifest.json?v=5',
+  './assets/images/icon.svg',
+  './assets/images/icon-192.png',
+  './assets/images/icon-512.png',
+  './assets/images/icon-maskable-512.png',
+  './assets/images/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', function (e) {

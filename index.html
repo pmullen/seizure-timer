@@ -1,19 +1,29 @@
 <!doctype html>
-<html lang="en-AU">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light only">
   <meta name="theme-color" content="#5e358c">
+  <meta name="description" content="A simple, hands-free seizure timer with customisable rescue medication alerts, voice cues, and GPS logging. Private and works offline.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Seizure timer">
+  <meta property="og:description" content="A simple, hands-free seizure timer with customisable rescue medication alerts, voice cues, and GPS logging. Private and works offline.">
+  <meta property="og:image" content="assets/images/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Seizure timer">
+  <meta name="twitter:description" content="Hands-free seizure timer with customisable rescue medication alerts, voice cues, and GPS logging. Private and works offline.">
+  <meta name="twitter:image" content="assets/images/og-image.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Seizure timer">
   <title>Seizure timer</title>
-  <link rel="manifest" href="manifest.json?v=4">
+  <link rel="manifest" href="manifest.json?v=5">
   <link rel="icon" href="assets/images/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/images/icon.svg">
+  <link rel="icon" href="assets/images/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/images/apple-touch-icon.png">
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main>
@@ -65,6 +75,12 @@
       <div class="toast" id="toast" aria-live="polite"></div>
       <div id="list"></div>
     </section>
+
+    <footer class="app-footer" id="appFooter">
+      <button class="link-btn" id="aboutBtn" type="button">About, install &amp; disclaimer</button>
+      <span class="footer-sep" aria-hidden="true">&middot;</span>
+      <a class="link-btn" href="https://github.com/pmullen/seizure-timer/issues" target="_blank" rel="noopener noreferrer">Feedback</a>
+    </footer>
   </main>
 
   <!-- Seizure ended confirmation overlay -->
@@ -108,6 +124,7 @@
           <button class="btn primary" id="obStartSetupBtn" type="button">Set up my plan</button>
           <button class="btn ghost" id="obSkipBtn" type="button">Skip and just use the timer</button>
         </div>
+        <p class="disclaimer ob-disclaimer">Not a medical device. Always follow your doctor&rsquo;s Seizure Management Plan. Alerts are reminders only and do not dial emergency services.</p>
       </div>
 
       <!-- Step 1: Rescue medication -->
@@ -398,7 +415,7 @@
 
       <div class="settings-section share-section">
         <h3 class="section-title">Share with carers or family</h3>
-        <p class="note-sm">Send a link so someone else can load this exact plan onto their phone. Your plan is stored in the link itself and never sent to a server.</p>
+        <p class="note-sm">Send a link so someone else can load this exact plan onto their phone. Your plan name, medication, and timings are stored in the link itself (never sent to a server)&mdash;only share it with people you trust.</p>
         <div class="share-actions">
           <button class="btn" id="sharePlanBtn" type="button">Share plan link</button>
           <button class="btn" id="copyPlanLinkBtn" type="button">Copy link</button>
@@ -448,6 +465,52 @@
     </div>
   </div>
 
-  <script src="script.js?v=4"></script>
+  <!-- About, install & disclaimer overlay -->
+  <div class="modal-overlay" id="aboutOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-head">
+        <h2 class="modal-title" id="aboutTitle">About Seizure timer</h2>
+        <button class="icon-btn-sm" id="aboutCloseBtn" type="button" aria-label="Close about">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="about-callout" role="note">
+        <strong>Not a medical device.</strong> Always follow the Seizure Management Plan provided by your doctor or neurologist. Emergency alerts are reminders only and do not dial emergency services. Silent mode, battery savers, or screen locks can interrupt audio&mdash;always test sound before relying on it.
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Install on your phone</h3>
+        <p class="note-sm">Add Seizure timer to your home screen for one-tap offline access:</p>
+        <ul class="about-list">
+          <li><strong>iPhone / iPad (Safari):</strong> tap the <strong>Share</strong> button, then choose <strong>Add to Home Screen</strong>.</li>
+          <li><strong>Android (Chrome):</strong> tap the <strong>menu (&vellip;)</strong> button, then choose <strong>Add to Home screen</strong> or <strong>Install app</strong>.</li>
+        </ul>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Privacy &amp; offline use</h3>
+        <ul class="about-list">
+          <li>All plans, seizure logs, and GPS coordinates stay on your device only. There are no accounts, tracking, or servers.</li>
+          <li>Once loaded, the timer works offline without mobile reception.</li>
+          <li>When you share a plan link, the plan details are encoded in the link itself&mdash;only share links with people you trust.</li>
+        </ul>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="section-title">Feedback &amp; issues</h3>
+        <p class="note-sm">Spotted a bug or audio quirk on your phone? <a class="about-link" href="https://github.com/pmullen/seizure-timer/issues" target="_blank" rel="noopener noreferrer">Report an issue on GitHub</a>.</p>
+      </div>
+
+      <div class="modal-nav">
+        <button class="btn primary" id="aboutDoneBtn" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js?v=5"></script>
 </body>
 </html>

@@ -189,7 +189,7 @@
   }
 
   function tm(ms) {
-    return new Date(ms).toLocaleTimeString('en-AU', {
+    return new Date(ms).toLocaleTimeString(undefined, {
       hour: 'numeric',
       minute: '2-digit',
       second: '2-digit'
@@ -197,7 +197,7 @@
   }
 
   function dt(ms) {
-    return new Date(ms).toLocaleDateString('en-AU', {
+    return new Date(ms).toLocaleDateString(undefined, {
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -613,7 +613,7 @@
         var u = new SpeechSynthesisUtterance(text);
         var v = bestVoice || pickVoice();
         if (v) u.voice = v;
-        u.lang = v ? v.lang : 'en-AU';
+        u.lang = v ? v.lang : (navigator.language || 'en-AU');
         u.rate = 0.96;
         u.pitch = 1;
         u.volume = 1;
@@ -860,6 +860,7 @@
   function showRunning() {
     $('idle').hidden = true;
     $('running').hidden = false;
+    $('appFooter').hidden = true;
     $('startedAt').textContent = tm(cur.start) + ', ' + dt(cur.start);
     renderTrack(activePlanFor(cur));
     renderLoc();
@@ -872,6 +873,7 @@
   function showIdle() {
     $('idle').hidden = false;
     $('running').hidden = true;
+    $('appFooter').hidden = false;
     renderList();
   }
 
@@ -1295,7 +1297,8 @@
     var anyOpen =
       !$('onboardingOverlay').hidden ||
       !$('settingsOverlay').hidden ||
-      !$('importOverlay').hidden;
+      !$('importOverlay').hidden ||
+      !$('aboutOverlay').hidden;
     document.body.classList.toggle('modal-open', anyOpen);
   }
 
@@ -1303,7 +1306,21 @@
     $('onboardingOverlay').hidden = true;
     $('settingsOverlay').hidden = true;
     $('importOverlay').hidden = true;
+    $('aboutOverlay').hidden = true;
     pendingImportPlan = null;
+    syncModalBodyClass();
+  }
+
+  function openAbout() {
+    if (cur) return;
+    closeAllModals();
+    $('aboutOverlay').hidden = false;
+    $('aboutOverlay').scrollTop = 0;
+    syncModalBodyClass();
+  }
+
+  function closeAbout() {
+    $('aboutOverlay').hidden = true;
     syncModalBodyClass();
   }
 
@@ -1399,6 +1416,12 @@
   $('endedCloseBtn').addEventListener('click', hideEndedScreen);
   $('startBtn').addEventListener('click', start);
   $('settingsBtn').addEventListener('click', openSettings);
+  $('aboutBtn').addEventListener('click', openAbout);
+  $('aboutCloseBtn').addEventListener('click', closeAbout);
+  $('aboutDoneBtn').addEventListener('click', closeAbout);
+  $('aboutOverlay').addEventListener('click', function (ev) {
+    if (ev.target === $('aboutOverlay')) closeAbout();
+  });
 
   $('testBtn').addEventListener('click', function () {
     runSoundTest($('testBtn'));
@@ -1737,6 +1760,7 @@
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (!$('settingsOverlay').hidden) closeSettings();
+      else if (!$('aboutOverlay').hidden) closeAbout();
       else if (!$('importOverlay').hidden) closeAllModals();
     }
   });

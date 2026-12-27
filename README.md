@@ -2,6 +2,8 @@
 
 A simple, hands-free web app for timing seizures and following a doctor's Seizure Management Plan.
 
+**Live app:** https://seizure-timer.netlify.app/
+
 Designed to be fast, calm, legible under stress, private, and completely offline-capable once loaded.
 
 ## Features
